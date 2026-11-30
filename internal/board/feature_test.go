@@ -381,6 +381,19 @@ func TestFeature_NodeDetail_MachineUnifiedGPUBoardTemp(t *testing.T) {
 	}
 }
 
+func TestFeature_NodeDetail_EngineSwapAndPagingWarning(t *testing.T) {
+	r := sparkReport()
+	r.Now.SwapUsed = 5 << 30
+	r.Now.EngineSwap = 4 << 30
+	r.Now.SwapInMB = 336.0
+	l := NodeDetail(server.NodeStatus{Node: "spark"}, r, nil, 120)
+	for _, want := range []string{"swap 5.0 GiB / 16.0 GiB (models 4.0 GiB)", "⚠ paging 336.0 MB/s"} {
+		if !has(l, want) {
+			t.Errorf("missing %q in %v", want, l)
+		}
+	}
+}
+
 func TestFeature_NodeDetail_DiscreteMultiGPUAndNoGPU(t *testing.T) {
 	r := sparkReport()
 	r.Static.Cores, r.Static.Machine, r.Static.CPUName = 14, "", ""

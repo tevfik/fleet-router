@@ -58,20 +58,23 @@ type Disk struct {
 
 // Sample is one reading.
 type Sample struct {
-	At        time.Time `json:"at"`
-	CPU       float64   `json:"cpu"` // % of all cores
-	Load1     float64   `json:"load1"`
-	RAMUsed   int64     `json:"ram_used"`
-	RAMTotal  int64     `json:"ram_total"`
-	SwapUsed  int64     `json:"swap_used"`
-	SwapTotal int64     `json:"swap_total"`
-	Temps     []Temp    `json:"temps,omitempty"`
-	GPUs      []GPU     `json:"gpus,omitempty"`
-	DiskRead  float64   `json:"disk_read_mb"`  // MB/s, all disks
-	DiskWrite float64   `json:"disk_write_mb"` // MB/s
-	NetRx     float64   `json:"net_rx_mb"`     // MB/s, all non-loopback interfaces
-	NetTx     float64   `json:"net_tx_mb"`     // MB/s
-	Disks     []Disk    `json:"disks,omitempty"`
+	At         time.Time `json:"at"`
+	CPU        float64   `json:"cpu"` // % of all cores
+	Load1      float64   `json:"load1"`
+	RAMUsed    int64     `json:"ram_used"`
+	RAMTotal   int64     `json:"ram_total"`
+	SwapUsed   int64     `json:"swap_used"`
+	SwapTotal  int64     `json:"swap_total"`
+	SwapInMB   float64   `json:"swap_in_mb,omitempty"`  // MB/s paged in from swap (/proc/vmstat pswpin)
+	SwapOutMB  float64   `json:"swap_out_mb,omitempty"` // MB/s paged out to swap (/proc/vmstat pswpout)
+	EngineSwap int64     `json:"engine_swap,omitempty"` // bytes of local inference engine processes in swap (VmSwap)
+	Temps      []Temp    `json:"temps,omitempty"`
+	GPUs       []GPU     `json:"gpus,omitempty"`
+	DiskRead   float64   `json:"disk_read_mb"`  // MB/s, all disks
+	DiskWrite  float64   `json:"disk_write_mb"` // MB/s
+	NetRx      float64   `json:"net_rx_mb"`     // MB/s, all non-loopback interfaces
+	NetTx      float64   `json:"net_tx_mb"`     // MB/s
+	Disks      []Disk    `json:"disks,omitempty"`
 }
 
 // Static does not change while the machine runs.
@@ -96,19 +99,21 @@ type Snapshot struct {
 
 // Sampler keeps the readings of this machine.
 type Sampler struct {
-	mu        sync.Mutex
-	running   bool
-	lastAsk   time.Time
-	now       Sample
-	hist      map[string][]float64
-	static    Static
-	notes     []string
-	prevCPU   [2]uint64 // idle, total
-	prevDisk  [2]uint64 // sectors read, written
-	prevNet   [2]uint64 // rx, tx bytes
-	prevNetOK bool
-	prevAt    time.Time
-	noSMI     time.Time // nvidia-smi missing or failing: retried after a minute
+	mu         sync.Mutex
+	running    bool
+	lastAsk    time.Time
+	now        Sample
+	hist       map[string][]float64
+	static     Static
+	notes      []string
+	prevCPU    [2]uint64 // idle, total
+	prevDisk   [2]uint64 // sectors read, written
+	prevNet    [2]uint64 // rx, tx bytes
+	prevNetOK  bool
+	prevSwap   [2]uint64 // pswpin, pswpout pages
+	prevSwapOK bool
+	prevAt     time.Time
+	noSMI      time.Time // nvidia-smi missing or failing: retried after a minute
 }
 
 func New() *Sampler { return &Sampler{hist: map[string][]float64{}, static: readStatic()} }
@@ -166,6 +171,10 @@ func (s *Sampler) sample() {
 	x := Sample{At: now, CPU: -1, Load1: loadavg()}
 	idle, total := cpuTimes()
 	x.RAMUsed, x.RAMTotal, x.SwapUsed, x.SwapTotal = meminfo()
+	if x.SwapUsed > 0 {
+		x.EngineSwap = engineSwapBytes()
+	}
+	swIn, swOut, swOK := swapPages()
 	x.Temps = temps()
 	rd, wr := diskSectors()
 	rx, tx, netOK := netBytes()
@@ -189,8 +198,13 @@ func (s *Sampler) sample() {
 			x.NetRx = float64(rx-s.prevNet[0]) / dt / (1 << 20)
 			x.NetTx = float64(tx-s.prevNet[1]) / dt / (1 << 20)
 		}
+		if s.prevSwapOK && swOK && swIn >= s.prevSwap[0] && swOut >= s.prevSwap[1] {
+			ps := float64(os.Getpagesize())
+			x.SwapInMB = round1(float64(swIn-s.prevSwap[0]) * ps / dt / (1 << 20))
+			x.SwapOutMB = round1(float64(swOut-s.prevSwap[1]) * ps / dt / (1 << 20))
+		}
 	}
-	s.prevCPU, s.prevDisk, s.prevNet, s.prevNetOK, s.prevAt = [2]uint64{idle, total}, [2]uint64{rd, wr}, [2]uint64{rx, tx}, netOK, now
+	s.prevCPU, s.prevDisk, s.prevNet, s.prevNetOK, s.prevSwap, s.prevSwapOK, s.prevAt = [2]uint64{idle, total}, [2]uint64{rd, wr}, [2]uint64{rx, tx}, netOK, [2]uint64{swIn, swOut}, swOK, now
 	s.now = x
 	s.notes = nil
 	if note != "" {
@@ -406,6 +420,73 @@ func meminfo() (used, total, swapUsed, swapTotal int64) {
 		return -1, 0, -1, 0
 	}
 	return m["MemTotal"] - m["MemAvailable"], m["MemTotal"], m["SwapTotal"] - m["SwapFree"], m["SwapTotal"]
+}
+
+func swapPages() (in, out uint64, ok bool) {
+	return parseVMStat(readFile("/proc/vmstat"))
+}
+
+func parseVMStat(text string) (in, out uint64, ok bool) {
+	var hasIn, hasOut bool
+	for _, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		switch f[0] {
+		case "pswpin":
+			in, _ = strconv.ParseUint(f[1], 10, 64)
+			hasIn = true
+		case "pswpout":
+			out, _ = strconv.ParseUint(f[1], 10, 64)
+			hasOut = true
+		}
+	}
+	return in, out, hasIn && hasOut
+}
+
+// engineSwapBytes sums VmSwap across local inference engine processes so cold OS swap is distinguished from a model
+// spilling into swap. Only processes with VmSwap > 0 have their cmdline inspected.
+func engineSwapBytes() int64 {
+	paths, _ := filepath.Glob("/proc/[0-9]*/status")
+	var total int64
+	for _, p := range paths {
+		status := readFile(p)
+		name, swapKB := parseProcStatusSwap(status)
+		if swapKB <= 0 {
+			continue
+		}
+		cmd := readFile(filepath.Join(filepath.Dir(p), "cmdline"))
+		if isEngineProcess(name, cmd) {
+			total += swapKB * 1024
+		}
+	}
+	return total
+}
+
+func parseProcStatusSwap(status string) (name string, swapKB int64) {
+	for _, line := range strings.Split(status, "\n") {
+		if strings.HasPrefix(line, "Name:") {
+			name = strings.TrimSpace(strings.TrimPrefix(line, "Name:"))
+		} else if strings.HasPrefix(line, "VmSwap:") {
+			f := strings.Fields(strings.TrimPrefix(line, "VmSwap:"))
+			if len(f) > 0 {
+				swapKB, _ = strconv.ParseInt(f[0], 10, 64)
+			}
+		}
+	}
+	return name, swapKB
+}
+
+func isEngineProcess(name, rawCmdline string) bool {
+	cmd := strings.ReplaceAll(rawCmdline, "\x00", " ")
+	switch name {
+	case "llama-server", "ring-worker", "fleet-engine", "fleet-engine-st", "strata", "ollama":
+		return true
+	case "fleet":
+		return strings.Contains(cmd, " ring serve") || strings.Contains(cmd, " ring worker") || strings.Contains(cmd, " chain serve")
+	}
+	return strings.Contains(cmd, "llama-server") || strings.Contains(cmd, "vllm")
 }
 
 // temps: the CPU package (coretemp / k10temp / zenpower / cpu_thermal …) and every NVMe drive.

@@ -255,6 +255,32 @@ func TestFeature_Strain_HeavySwapWithoutStallIsNotStrain(t *testing.T) {
 	}
 }
 
+func TestFeature_SwapParsingAndEngineFilter(t *testing.T) {
+	in, out, ok := parseVMStat("nr_free_pages 123\npswpin 4096\npswpout 1024\n")
+	if !ok || in != 4096 || out != 1024 {
+		t.Fatalf("parseVMStat = (%d, %d, %v), want (4096, 1024, true)", in, out, ok)
+	}
+	if _, _, ok := parseVMStat("nr_free_pages 123\n"); ok {
+		t.Fatal("missing pswpin/pswpout must return ok=false")
+	}
+	name, kb := parseProcStatusSwap("Name:\tfleet\nPid:\t1031023\nVmRSS:\t8192000 kB\nVmSwap:\t4297728 kB\n")
+	if name != "fleet" || kb != 4297728 {
+		t.Fatalf("parseProcStatusSwap = (%q, %d)", name, kb)
+	}
+	if !isEngineProcess("fleet", "/usr/local/bin/fleet\x00ring\x00serve\x00-m\x00x.gguf") {
+		t.Error("fleet ring serve must match")
+	}
+	if isEngineProcess("fleet", "/usr/local/bin/fleet\x00serve") {
+		t.Error("fleet daemon itself must not count as an inference engine")
+	}
+	if !isEngineProcess("strata", "/usr/bin/strata\x00--serve") || !isEngineProcess("llama-server", "llama-server") {
+		t.Error("strata and llama-server must match")
+	}
+	if isEngineProcess("gnome-shell", "/usr/bin/gnome-shell") {
+		t.Error("desktop process must not match")
+	}
+}
+
 func TestFeature_Strain_ReadThisMachineShape(t *testing.T) {
 	st := ReadStrain()
 	if st.At.IsZero() {

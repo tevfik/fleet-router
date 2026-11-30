@@ -360,6 +360,12 @@ func NodeDetailFull(ns server.NodeStatus, r server.HostReport, eps []server.EpSt
 		swap := ""
 		if n.SwapTotal > 0 {
 			swap = fmt.Sprintf("   swap %s / %s", Bytes(n.SwapUsed), Bytes(n.SwapTotal))
+			if n.EngineSwap > 0 {
+				swap += fmt.Sprintf(" (models %s)", Bytes(n.EngineSwap))
+			}
+			if n.SwapInMB >= 1.0 {
+				swap += fmt.Sprintf(" · ⚠ paging %s", Rate(n.SwapInMB))
+			}
 		}
 		add("  RAM   %s %s / %s (%s)%s", Bar(max(0, pct(n.RAMUsed, n.RAMTotal)), 100, bar), Bytes(n.RAMUsed), Bytes(n.RAMTotal), pctStr(pct(n.RAMUsed, n.RAMTotal)), swap)
 		if len(n.GPUs) == 0 {
