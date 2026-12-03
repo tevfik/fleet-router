@@ -223,3 +223,56 @@ func TestFeature_Dash_RemoveAsksFirst(t *testing.T) {
 	}
 	_ = nm
 }
+
+func TestFeature_Runs_PruneStaleAsksFirst(t *testing.T) {
+	rec, cl := newRecorder(t)
+	m := runsModel(t)
+	m.cl = cl
+	nm, cmd := m.keyStr("S", "")
+	m = nm.(model)
+	if cmd == nil {
+		t.Fatal("S must return a dry-run command")
+	}
+	pm, ok := cmd().(pruneStaleMsg)
+	if !ok || rec.last["/fleet/runs/delete"]["stale"] != true || rec.last["/fleet/runs/delete"]["dry_run"] != true {
+		t.Fatalf("S must dry-run stale prune first: %v", rec.last)
+	}
+	// simulate stale runs found
+	pm.lost = []server.Run{{ID: "r-dead", Model: "m.gguf", Stale: "engine silent"}}
+	nm, _ = m.Update(pm)
+	m = nm.(model)
+	if !m.confirm || m.pend == nil || m.pend.kind != "prune-stale-runs" || !strings.Contains(m.outText, "r-dead") {
+		t.Fatalf("expected confirm armed with r-dead: confirm=%v pend=%+v out=%q", m.confirm, m.pend, m.outText)
+	}
+	// n cancels without sending real delete
+	rec.last["/fleet/runs/delete"] = nil
+	nm, _ = m.keyStr("n", "")
+	m = nm.(model)
+	if m.confirm || m.pend != nil || rec.last["/fleet/runs/delete"] != nil {
+		t.Fatal("n must cancel")
+	}
+	// y executes EndStaleRuns(false)
+	nm, _ = m.Update(pm)
+	m = nm.(model)
+	nm, cmd = m.keyStr("y", "")
+	if cmd == nil {
+		t.Fatal("y must return cleanup command")
+	}
+	cmd()
+	if rec.last["/fleet/runs/delete"]["stale"] != true || rec.last["/fleet/runs/delete"]["dry_run"] != false {
+		t.Fatalf("y must run real stale prune: %v", rec.last["/fleet/runs/delete"])
+	}
+}
+
+func TestFeature_Tools_PruneEntriesExist(t *testing.T) {
+	var titles []string
+	for _, it := range integrations() {
+		titles = append(titles, it.title)
+	}
+	joined := strings.Join(titles, " | ")
+	for _, want := range []string{"Prune stale & ended runs", "Prune down endpoints"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("integrations() missing %q in %s", want, joined)
+		}
+	}
+}

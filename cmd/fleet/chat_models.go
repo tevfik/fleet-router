@@ -279,8 +279,13 @@ func (c *chatCtl) switchTo(e chatpick.Entry, st server.Status) string {
 	return msg
 }
 
-// modelCmd is /model, /role and Ctrl+S: /model opens the picker, /model <words> filters it (an exact name or a
-// single match switches at once), /model manage opens the management steps.
+const (
+	searchEntry      = "🔍 Search / filter models…"
+	clearSearchEntry = "↺ Show all models"
+)
+
+// modelCmd is /model, /role and Ctrl+S: /model opens the picker (with an interactive search entry),
+// /model <words> filters it (an exact name or a single match switches at once), /model manage opens the management steps.
 func (c *chatCtl) modelCmd(ctx context.Context, args []string, a chatUI) (string, bool, error) {
 	c.mu.Lock()
 	c.ui = a
@@ -290,50 +295,75 @@ func (c *chatCtl) modelCmd(ctx context.Context, args []string, a chatUI) (string
 	if arg == "manage" {
 		return c.manage(ctx, a, st)
 	}
-	var list []chatpick.Entry
-	if arg != "" {
-		e, hits := chatpick.Resolve(st, arg)
-		if e.Name != "" {
-			return c.switchTo(e, st), true, nil
+	for {
+		var list []chatpick.Entry
+		if arg != "" {
+			e, hits := chatpick.Resolve(st, arg)
+			if e.Name != "" {
+				return c.switchTo(e, st), true, nil
+			}
+			if len(hits) == 0 {
+				return fmt.Sprintf("Nothing matches %q. /model lists everything; offline models are marked ✗.", arg), true, nil
+			}
+			list = hits
+		} else {
+			list = chatpick.Entries(st, "")
 		}
-		if len(hits) == 0 {
-			return fmt.Sprintf("Nothing matches %q. /model lists everything; offline models are marked ✗.", arg), true, nil
+		if len(list) == 0 {
+			return "No endpoints or roles found — `fleet discover` finds models.", true, nil
 		}
-		list = hits
-	} else {
-		list = chatpick.Entries(st, "")
-	}
-	if len(list) == 0 {
-		return "No endpoints or roles found — `fleet discover` finds models.", true, nil
-	}
-	_, cur := c.snapshot()
-	labels := append(chatpick.Labels(list), manageEntry)
-	def := ""
-	for _, e := range list {
-		if e.Name == cur {
-			def = chatpick.Label(e)
+		_, cur := c.snapshot()
+		labels := []string{searchEntry}
+		if arg != "" {
+			labels = append(labels, clearSearchEntry)
 		}
-	}
-	text := "Switch model (● up, ✗ offline — the conversation is kept):"
-	if arg != "" {
-		text = fmt.Sprintf("%d matches for %q:", len(list), arg)
-	}
-	choice, err := a.Ask(ctx, agenttui.Question{Text: text, Options: labels, Default: def})
-	if errors.Is(err, agenttui.ErrAskCancelled) {
-		return "Model selection cancelled.", true, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if choice == manageEntry {
-		return c.manage(ctx, a, st)
-	}
-	for _, e := range list {
-		if chatpick.Label(e) == choice {
-			return c.switchTo(e, st), true, nil
+		labels = append(labels, chatpick.Labels(list)...)
+		labels = append(labels, manageEntry)
+		def := ""
+		for _, e := range list {
+			if e.Name == cur {
+				def = chatpick.Label(e)
+			}
 		}
+		text := fmt.Sprintf("Switch model (%d total — ● up, ✗ offline; type /model <words> or pick Search):", len(list))
+		if arg != "" {
+			text = fmt.Sprintf("%d matches for %q:", len(list), arg)
+		}
+		choice, err := a.Ask(ctx, agenttui.Question{Text: text, Options: labels, Default: def})
+		if errors.Is(err, agenttui.ErrAskCancelled) {
+			return "Model selection cancelled.", true, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if choice == searchEntry {
+			q, err := a.Ask(ctx, agenttui.Question{
+				Text:    "Search models (words: name, machine, ring/role, up/offline; empty = show all):",
+				Default: arg,
+			})
+			if errors.Is(err, agenttui.ErrAskCancelled) {
+				return "Model selection cancelled.", true, nil
+			}
+			if err != nil {
+				return "", false, err
+			}
+			arg = strings.TrimSpace(q)
+			continue
+		}
+		if choice == clearSearchEntry {
+			arg = ""
+			continue
+		}
+		if choice == manageEntry {
+			return c.manage(ctx, a, st)
+		}
+		for _, e := range list {
+			if chatpick.Label(e) == choice {
+				return c.switchTo(e, st), true, nil
+			}
+		}
+		return "", false, fmt.Errorf("unknown choice %q", choice)
 	}
-	return "", false, fmt.Errorf("unknown choice %q", choice)
 }
 
 // manage asks which model, then which step, then runs it; it repeats until the user leaves (esc).

@@ -103,6 +103,15 @@ func (m model) keyRuns(s string) (tea.Model, tea.Cmd) {
 			}
 			return pruneMsg{sc: sc, gone: gone}
 		}
+	case "S": // fleet run prune --stale (first --dry-run, then confirmation to close + remove stale runs)
+		sc := m.sc
+		return m, func() tea.Msg {
+			lost, err := cl.EndStaleRuns(true)
+			if err != nil {
+				return pruneStaleMsg{sc: sc, err: err}
+			}
+			return pruneStaleMsg{sc: sc, lost: lost}
+		}
 	case "w": // fleet watchdog --once
 		m.note = helpS.Render("watchdog: checking the ring endpoints …")
 		return m, func() tea.Msg {
@@ -191,5 +200,12 @@ func (m model) finishRunBind(id, endpoint string) (tea.Model, tea.Cmd) {
 type pruneMsg struct {
 	sc   screen
 	gone []server.Run
+	err  error
+}
+
+// pruneStaleMsg is the dry run of `fleet run prune --stale`: active runs that look dead; the user confirms next.
+type pruneStaleMsg struct {
+	sc   screen
+	lost []server.Run
 	err  error
 }

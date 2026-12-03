@@ -161,7 +161,7 @@ func runAskAgentTUI(c *client.Client, role, system string, maxTokens int, initia
 		InfoRows:       ctl.infoRows,
 		FooterHint:     "Enter send (queues while answering) · Ctrl+X send now · Esc cancel · / commands · Ctrl+S models · Ctrl+C quit",
 		QuickActions: []agenttui.QuickAction{
-			{Cmd: "/model", Desc: "Switch model or role, manage models (Ctrl+S)"},
+			{Cmd: "/model", Desc: "Switch or search model/role (/model <query>, Ctrl+S)"},
 			{Cmd: "/status", Desc: "Cluster nodes and active endpoints"},
 			{Cmd: "/top", Desc: "TPS leaderboard & performance"},
 			{Cmd: "/clear", Desc: "Clear conversation turns"},

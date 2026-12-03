@@ -115,6 +115,20 @@ func (m model) confirmPending(s string) (_ model, cmd tea.Cmd, handled bool) {
 				return err
 			})
 			return nm, cmd, true
+		case "prune-stale-runs":
+			return m, func() tea.Msg {
+				lost, err := cl.EndStaleRuns(false)
+				if err != nil {
+					return noteMsg(badS.Render("error: " + err.Error()))
+				}
+				removed := 0
+				for _, r := range lost {
+					if _, err := cl.DeleteRuns(r.ID, false); err == nil {
+						removed++
+					}
+				}
+				return noteMsg(okS.Render(fmt.Sprintf("✓ cleaned up %d stale run(s) (nothing was stopped)", removed)))
+			}, true
 		case "rm-node":
 			node := act.name
 			return m, func() tea.Msg {

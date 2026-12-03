@@ -707,6 +707,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note = helpS.Render(runsRemovedText(len(v.gone), true) + " — y delete them, n cancel")
 		}
 		return m, nil
+	case pruneStaleMsg:
+		if v.sc != m.sc {
+			return m, nil
+		}
+		m.pend = nil
+		switch {
+		case v.err != nil:
+			m.note = badS.Render("error: " + v.err.Error())
+		case len(v.lost) == 0:
+			m.note = helpS.Render("no stale active runs found (use P to prune already ended runs)")
+		default:
+			var b strings.Builder
+			for _, r := range v.lost {
+				fmt.Fprintf(&b, "%s  %s  (%s)\n", r.ID, r.Model, r.Stale)
+			}
+			m.outText = strings.TrimRight(b.String(), "\n")
+			m.pend = &pendingAct{kind: "prune-stale-runs"}
+			m.confirm = true
+			m.note = badS.Render(fmt.Sprintf("would close and remove %d stale run(s) (nothing is stopped) — y clean up, n cancel", len(v.lost)))
+		}
+		return m, nil
 	case outMsg:
 		m.note, m.outText = v.note, v.text
 		if m.sc == scProfiles {

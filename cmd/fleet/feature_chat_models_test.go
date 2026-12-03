@@ -133,11 +133,11 @@ func TestChatPickerListsOfflineAndSwitches(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := ui.asked[0].Options
-	if len(opts) != 5 || !strings.Contains(strings.Join(opts, "\n"), "[endpoint] ✗ dead") || opts[len(opts)-1] != manageEntry {
+	if len(opts) != 6 || opts[0] != searchEntry || !strings.Contains(strings.Join(opts, "\n"), "[endpoint] ✗ dead") || opts[len(opts)-1] != manageEntry {
 		t.Fatalf("options %q", opts)
 	}
-	if !strings.HasPrefix(opts[0], "[role]") {
-		t.Fatalf("roles come first (no ring models here): %q", opts)
+	if !strings.HasPrefix(opts[1], "[role]") {
+		t.Fatalf("roles come first after search (no ring models here): %q", opts)
 	}
 	if ui.asked[0].Default != chatpick.Label(mustFind(t, api.st, "alpha")) {
 		t.Fatalf("default %q", ui.asked[0].Default)
@@ -170,7 +170,7 @@ func TestChatModelArgFilters(t *testing.T) {
 	}
 	ui.script = []string{"esc"}
 	ctl.modelCmd(context.Background(), []string{"qwen"}, ui)
-	if len(ui.asked) != 1 || !strings.Contains(ui.asked[0].Text, "2 matches") || len(ui.asked[0].Options) != 3 {
+	if len(ui.asked) != 1 || !strings.Contains(ui.asked[0].Text, "2 matches") || len(ui.asked[0].Options) != 5 || ui.asked[0].Options[0] != searchEntry || ui.asked[0].Options[1] != clearSearchEntry {
 		t.Fatalf("filtered picker: %+v", ui.asked)
 	}
 }
@@ -384,5 +384,26 @@ func TestChatManageStopAsksFirst(t *testing.T) {
 	out, _, _ = ctl.modelCmd(context.Background(), []string{"manage"}, ui)
 	if len(api.calls) != 3 || !strings.Contains(out, "✓ Stop its processes") {
 		t.Fatalf("%v / %s", api.calls, out)
+	}
+}
+
+func TestChatModelPickerInteractiveSearch(t *testing.T) {
+	isolateChat(t)
+	api := &fakeChatAPI{st: chatStatus()}
+	ctl := newChatCtl(api, "alpha", "", nil)
+	// /model -> pick Search -> type "zeta" -> single match switches immediately
+	ui := &scriptUI{t: t, script: []string{"Search / filter", "text:zeta"}}
+	out, _, err := ctl.modelCmd(context.Background(), nil, ui)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Active target: **zeta**") {
+		t.Fatalf("expected immediate switch to zeta, got: %s", out)
+	}
+	if _, tgt := ctl.snapshot(); tgt != "zeta" {
+		t.Fatalf("target = %q, want zeta", tgt)
+	}
+	if len(ui.asked) != 2 || len(ui.asked[1].Options) != 0 {
+		t.Fatalf("expected picker then free-text search prompt, got: %+v", ui.asked)
 	}
 }

@@ -83,6 +83,43 @@ func integrations() []integ {
 				p, err := setup.InstallBinary("")
 				return "kuruldu: " + p, err
 			}},
+		{"🧹", "Prune stale & ended runs", "marks dead/stale active runs lost and deletes all ended run records (stops nothing)",
+			func(m *model) (string, error) {
+				lost, err := m.cl.EndStaleRuns(false)
+				if err != nil {
+					return "", err
+				}
+				gone, err := m.cl.DeleteRuns("", false)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("marked %d stale run(s) lost, removed %d ended run record(s) (nothing was stopped)", len(lost), len(gone)), nil
+			}},
+		{"🗑 ", "Prune down endpoints", "removes currently down local endpoints from config and mends roles (fleet config undo restores)",
+			func(m *model) (string, error) {
+				st, err := m.cl.Status()
+				if err != nil {
+					return "", err
+				}
+				var down []string
+				for _, e := range st.Endpoints {
+					if e.Known && !e.OK && e.Peer == "" {
+						down = append(down, e.Name)
+					}
+				}
+				if len(down) == 0 {
+					return "no down local endpoints to prune", nil
+				}
+				notes, err := m.cl.EndpointsNotes(nil, down, true)
+				if err != nil {
+					return "", err
+				}
+				msg := fmt.Sprintf("removed %d down endpoint(s): %s", len(down), strings.Join(down, ", "))
+				if len(notes) > 0 {
+					msg += " · " + strings.Join(notes, " · ")
+				}
+				return msg, nil
+			}},
 	}
 }
 
@@ -377,15 +414,15 @@ func (m model) buttons() []button {
 		return m.profileButtons()
 	case scRuns:
 		if m.confirm {
-			if m.pend != nil && m.pend.kind == "rm-stale-run" {
-				return []button{{"Yes, delete it", "y"}, {"No", "n"}}
+			if m.pend != nil && (m.pend.kind == "rm-stale-run" || m.pend.kind == "prune-stale-runs") {
+				return []button{{"Yes, delete them", "y"}, {"No", "n"}}
 			}
 			if m.pend != nil {
 				return []button{{"Yes, stop them", "y"}, {"No", "n"}}
 			}
 			return []button{{"Yes, delete them", "y"}, {"No", "n"}}
 		}
-		return []button{{"Stop processes", "s"}, {"End run (record)", "e"}, {"Bind to endpoint…", "b"}, {"Delete record", "x"}, {"Prune ended…", "P"}, {"Watchdog check", "w"}, back}
+		return []button{{"Stop processes", "s"}, {"End run (record)", "e"}, {"Bind to endpoint…", "b"}, {"Delete record", "x"}, {"Prune stale…", "S"}, {"Prune ended…", "P"}, {"Watchdog check", "w"}, back}
 	case scStore:
 		if m.pick {
 			return []button{{"Choose", "enter"}, {"Cancel", "esc"}}
