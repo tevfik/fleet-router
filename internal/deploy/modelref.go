@@ -41,3 +41,27 @@ func knownModelSHA(path string) string {
 	}
 	return storeSHAOf(path)
 }
+
+// MasterAlias is the name the master's llama-server answers to when its extra arguments give one (--alias NAME,
+// --alias=NAME or -a NAME), else "". A deploy with an alias registers its endpoint under it: the file name changes
+// with every new quantization, and whatever asks the router for the model by name (agents, editors) broke when a
+// redeploy without --name registered the file name instead.
+func MasterAlias(args []string) string {
+	for i, a := range args {
+		switch {
+		case (a == "--alias" || a == "-a") && i+1 < len(args):
+			return strings.TrimSpace(args[i+1])
+		case strings.HasPrefix(a, "--alias="):
+			return strings.TrimSpace(strings.TrimPrefix(a, "--alias="))
+		}
+	}
+	return ""
+}
+
+// registeredModel is the model name an endpoint of this deploy is registered under: the alias, else the file name.
+func registeredModel(modelPath string, masterArgs []string) string {
+	if a := MasterAlias(masterArgs); a != "" {
+		return a
+	}
+	return filepath.Base(modelPath)
+}

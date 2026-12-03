@@ -61,7 +61,7 @@ func TestCovEndpointHealthyAndOtherRing(t *testing.T) {
 	}
 
 	// 3. otherRingOnPort tests
-	if otherRingOnPort(nil, &DeployResult{}, "/path/model", 8080) != "" {
+	if otherRingOnPort(nil, &DeployResult{}, "/path/model", "", 8080) != "" {
 		t.Errorf("otherRingOnPort nil config want empty")
 	}
 
@@ -103,12 +103,12 @@ func TestCovEndpointHealthyAndOtherRing(t *testing.T) {
 
 	// Extract port of ts200
 	tsPort := urlPort(ts200.URL)
-	if got := otherRingOnPort(cfg, res, "model.gguf", tsPort); got != "ep-match-url" {
+	if got := otherRingOnPort(cfg, res, "model.gguf", "", tsPort); got != "ep-match-url" {
 		t.Errorf("otherRingOnPort expected ep-match-url, got %q", got)
 	}
 
 	// Test port with no healthy match
-	if got := otherRingOnPort(cfg, res, "model.gguf", 59997); got != "" {
+	if got := otherRingOnPort(cfg, res, "model.gguf", "", 59997); got != "" {
 		t.Errorf("otherRingOnPort expected empty for unhealthy remote, got %q", got)
 	}
 }

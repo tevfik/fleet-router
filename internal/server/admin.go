@@ -820,8 +820,8 @@ func (s *Server) OpenCodeProvider() map[string]any {
 			continue
 		}
 		m := map[string]any{"name": e.Node + " · " + e.Model}
-		if e.Ctx > 0 {
-			m["limit"] = map[string]any{"context": e.Ctx, "output": 8192}
+		if ctx := s.effCtx(&e); ctx > 0 {
+			m["limit"] = map[string]any{"context": ctx, "output": 8192}
 		}
 		models[e.Name] = m
 	}

@@ -184,7 +184,7 @@ func (s *Server) proxyV1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cands = filtered
-	cands = filterCtx(cands, estimateTokens(raw, body))
+	cands = s.filterCtx(cands, estimateTokens(raw, body))
 	sz := sizeOf(raw, body)
 	spill := rc.Overflow || (rc.Strategy != "" && rc.Strategy != "failover") // pooled strategies always use any free member
 	// queue wait limit: cancelled if the client gives up or 10 minutes pass
@@ -490,12 +490,13 @@ func (s *Server) modelsList(w http.ResponseWriter, r *http.Request) {
 	onlyUp := r.URL.Query().Get("up") == "1" // ?up=1: leave out models known to be down
 	cfg := s.Config()
 	type m struct {
-		ID      string   `json:"id"`
-		Object  string   `json:"object"`
-		OwnedBy string   `json:"owned_by"`
-		Caps    []string `json:"caps,omitempty"`
-		Tags    []string `json:"tags,omitempty"`
-		Up      *bool    `json:"up,omitempty"`
+		ID            string   `json:"id"`
+		Object        string   `json:"object"`
+		OwnedBy       string   `json:"owned_by"`
+		Caps          []string `json:"caps,omitempty"`
+		Tags          []string `json:"tags,omitempty"`
+		ContextLength int      `json:"context_length,omitempty"`
+		Up            *bool    `json:"up,omitempty"`
 	}
 	var data []m
 	for _, r := range cfg.RoleNames() {
@@ -507,7 +508,7 @@ func (s *Server) modelsList(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		e := e
-		data = append(data, m{ID: e.Ref(), Object: "model", OwnedBy: e.Node, Caps: effCaps(&e), Tags: e.Tags, Up: &up})
+		data = append(data, m{ID: e.Ref(), Object: "model", OwnedBy: e.Node, Caps: effCaps(&e), Tags: e.Tags, ContextLength: s.effCtx(&e), Up: &up})
 	}
 	writeJSON(w, map[string]any{"object": "list", "data": data})
 }
@@ -603,12 +604,21 @@ func sizeOf(raw []byte, body map[string]any) reqSize {
 // filterCtx drops candidates whose context window cannot hold a large request; if that would
 // leave nothing, the original list is kept (the backend then reports the real error).
 func filterCtx(cands []config.Endpoint, est int) []config.Endpoint {
+	return filterCtxWith(cands, est, func(e config.Endpoint) int { return e.Ctx })
+}
+
+func (s *Server) filterCtx(cands []config.Endpoint, est int) []config.Endpoint {
+	return filterCtxWith(cands, est, func(e config.Endpoint) int { return s.effCtx(&e) })
+}
+
+func filterCtxWith(cands []config.Endpoint, est int, ctxOf func(config.Endpoint) int) []config.Endpoint {
 	if est < 1500 {
 		return cands
 	}
 	var out []config.Endpoint
 	for _, e := range cands {
-		if e.Ctx == 0 || est <= e.Ctx*9/10 {
+		ctx := ctxOf(e)
+		if ctx == 0 || est <= ctx*9/10 {
 			out = append(out, e)
 		}
 	}

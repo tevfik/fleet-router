@@ -121,7 +121,7 @@ func (s *Server) exportModels() []ExportModel {
 	var out []ExportModel
 	for i := range cfg.Endpoints {
 		e := &cfg.Endpoints[i]
-		m := ExportModel{Ref: e.Ref(), Node: e.Node, Model: e.Model, Caps: effCaps(e), Ctx: e.Ctx, Dim: e.Dim, Tags: e.Tags,
+		m := ExportModel{Ref: e.Ref(), Node: e.Node, Model: e.Model, Caps: effCaps(e), Ctx: s.effCtx(e), Dim: e.Dim, Tags: e.Tags,
 			Up: s.healthy(e.Name), TPS: e.TPS, Path: append(append([]string{}, e.Path...), cfg.ID)}
 		if lv, ok := s.live.get(e.Name); ok {
 			if lv.Samples > 0 {

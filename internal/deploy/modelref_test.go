@@ -176,3 +176,29 @@ func TestPlanWithoutWorkersUsesFullMicroBatch(t *testing.T) {
 		t.Fatalf("a single machine must not get -ub 16: %s", res.MasterCmd)
 	}
 }
+
+// A redeploy without --name registered Bonsai under its file name although the master had --alias bonsai25-27b;
+// agents asking the router for papa/bonsai25-27b got 404.
+func TestADeployIsRegisteredUnderTheMastersAlias(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--spec-type", "draft-mtp", "--alias", "bonsai25-27b"}, "bonsai25-27b"},
+		{[]string{"--alias=bonsai25-27b"}, "bonsai25-27b"},
+		{[]string{"-a", "qwen"}, "qwen"},
+		{[]string{"--alias"}, ""},
+		{nil, ""},
+	}
+	for _, c := range cases {
+		if got := MasterAlias(c.args); got != c.want {
+			t.Errorf("MasterAlias(%q) = %q, want %q", c.args, got, c.want)
+		}
+	}
+	if got := registeredModel("/m/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf", []string{"--alias", "bonsai25-27b"}); got != "bonsai25-27b" {
+		t.Errorf("registered as %q", got)
+	}
+	if got := registeredModel("/m/x.gguf", nil); got != "x.gguf" {
+		t.Errorf("without an alias the file name stays: %q", got)
+	}
+}

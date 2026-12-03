@@ -155,10 +155,22 @@ func (s *Server) watchGroup(ctx context.Context, e *config.Endpoint, base string
 	if gs.Slots > 0 && e.Slots > 0 && e.Slots != gs.Slots {
 		gs.Warn = append(gs.Warn, fmt.Sprintf("slots is %d in the config, the engine runs %d", e.Slots, gs.Slots))
 	}
+	if gs.Ctx > 0 && e.Ctx > 0 && e.Ctx != gs.Ctx {
+		gs.Warn = append(gs.Warn, fmt.Sprintf("ctx is %d in the config, the engine runs %d", e.Ctx, gs.Ctx))
+	}
 	if gs.Health != "" && gs.Health != "ok" {
 		gs.Warn = append(gs.Warn, "engine health: "+gs.Health)
 	}
 	s.runSample(e.Name, gs)
+}
+
+// effCtx returns the endpoint's live observed context window from the engine's /props when available,
+// falling back to the configured e.Ctx.
+func (s *Server) effCtx(e *config.Endpoint) int {
+	if st := s.getState(e.Name); st != nil && st.Group != nil && st.Group.Ctx > 0 {
+		return st.Group.Ctx
+	}
+	return e.Ctx
 }
 
 // metrics reads llama-server's Prometheus text (only when it was started with --metrics).

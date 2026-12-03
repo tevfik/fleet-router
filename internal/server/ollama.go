@@ -93,8 +93,8 @@ func (s *Server) ollamaShow(w http.ResponseWriter, r *http.Request) {
 	}
 	e := cands[0]
 	info := map[string]any{"general.architecture": "fleet"}
-	if e.Ctx > 0 {
-		info["fleet.context_length"] = e.Ctx
+	if ctx := s.effCtx(&e); ctx > 0 {
+		info["fleet.context_length"] = ctx
 	}
 	if e.Dim > 0 {
 		info["fleet.embedding_length"] = e.Dim

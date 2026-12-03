@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -162,6 +163,58 @@ func TestGroup_ReadsEngineAndMembers(t *testing.T) {
 	}
 	if len(g.Warn) != 1 || !strings.Contains(g.Warn[0], "slots") {
 		t.Fatalf("slots 4 in the config vs 2 in the engine must warn: %v", g.Warn)
+	}
+}
+
+func TestGroup_CtxMismatchWarnsAndUsesLiveCtx(t *testing.T) {
+	srv := engine(t, "ok") // /props reports n_ctx = 4096
+	e := rtEp("g", "n1", srv.URL+"/v1", "m")
+	e.Ctx = 8192
+	e.Group = &config.Group{Engine: "llama-ring"}
+	big := rtEp("big", "n2", srv.URL+"/v1", "m2")
+	big.Ctx = 32768
+	s := rtServer(t, &config.Config{Endpoints: []config.Endpoint{e, big}})
+	ep := s.Config().Endpoints[0]
+	s.probe(context.Background(), &ep)
+
+	st := s.getState("g")
+	if st == nil || st.Group == nil {
+		t.Fatalf("state: %+v", st)
+	}
+	if !strings.Contains(strings.Join(st.Group.Warn, "\n"), "ctx is 8192 in the config, the engine runs 4096") {
+		t.Fatalf("expected ctx mismatch warning, got: %v", st.Group.Warn)
+	}
+	if got := s.effCtx(&ep); got != 4096 {
+		t.Fatalf("effCtx = %d, want 4096", got)
+	}
+	// /v1/models reports live context_length
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	var list struct {
+		Data []struct {
+			ID            string `json:"id"`
+			ContextLength int    `json:"context_length"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	var foundCtx int
+	for _, m := range list.Data {
+		if m.ID == "n1/m" {
+			foundCtx = m.ContextLength
+		}
+	}
+	if foundCtx != 4096 {
+		t.Fatalf("/v1/models context_length for n1/m = %d, want 4096", foundCtx)
+	}
+	// peer export uses live ctx
+	if ex := s.exportModels(); len(ex) < 1 || ex[0].Ctx != 4096 {
+		t.Fatalf("exportModels[0].Ctx = %+v, want 4096", ex)
+	}
+	// filterCtx uses live 4096 (so 4000 > 4096*9/10 drops g, even though config said 8192)
+	if kept := s.filterCtx(s.Config().Endpoints, 4000); len(kept) != 1 || kept[0].Name != "big" {
+		t.Fatalf("filterCtx kept %+v, want only big", kept)
 	}
 }
 

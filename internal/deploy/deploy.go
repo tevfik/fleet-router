@@ -780,6 +780,9 @@ func PlanDeployment(cfg *config.Config, opts DeployOptions) (*DeployResult, erro
 		modelName = modelInfo.Name
 	}
 	endpointName := endpointPrefix(masterNode, ringServers) + endpointSlug(opts.ModelPath, modelName)
+	if alias := MasterAlias(opts.MasterArgs); alias != "" {
+		endpointName = endpointPrefix(masterNode, ringServers) + config.Slug(alias)
+	}
 	if opts.EndpointName != "" {
 		endpointName = opts.EndpointName
 	}

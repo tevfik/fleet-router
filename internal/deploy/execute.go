@@ -224,7 +224,7 @@ func ExecuteDeploymentWithProgress(ctx context.Context, cfg *config.Config, opts
 	// Deploying stops whatever fleet process listens on the master port: another registered ring that is alive there
 	// would die silently (its endpoint stays registered, dead). --force goes on; a ring this deploy replaces is fine.
 	if !opts.DryRun && !opts.Force && !opts.Replace {
-		if other := otherRingOnPort(cfg, res, opts.ModelPath, masterPort); other != "" {
+		if other := otherRingOnPort(cfg, res, opts.ModelPath, MasterAlias(opts.MasterArgs), masterPort); other != "" {
 			return nil, fmt.Errorf("endpoint %s is running on port %d of %s: this deploy would stop it. Use another --port, `fleet endpoint stop %s` first, or --force", other, masterPort, res.MasterNode, other)
 		}
 	}
@@ -505,7 +505,7 @@ func ExecuteDeploymentWithProgress(ctx context.Context, cfg *config.Config, opts
 		Name:        res.EndpointName,
 		Node:        res.MasterNode,
 		URL:         res.URL,
-		Model:       filepath.Base(opts.ModelPath),
+		Model:       registeredModel(opts.ModelPath, opts.MasterArgs),
 		ModelSHA256: res.ModelSHA256,
 		Ctx:         res.SlotCtx(), // what one request gets from the master (-c, or -c/np without -kvu), not what was asked for
 		Slots:       res.Np,
@@ -718,12 +718,12 @@ var endpointHealthy = func(ep config.Endpoint) bool {
 
 // otherRingOnPort names a registered, healthy ring endpoint other than the one being deployed that serves on port of
 // the same machine as the new master ("" when none).
-func otherRingOnPort(cfg *config.Config, res *DeployResult, modelPath string, port int) string {
+func otherRingOnPort(cfg *config.Config, res *DeployResult, modelPath, alias string, port int) string {
 	if cfg == nil {
 		return ""
 	}
 	for _, ep := range cfg.Endpoints {
-		if ep.Group == nil || ep.Group.Engine != "llama-ring" || ep.Name == res.EndpointName || sameModel(ep.Model, modelPath) {
+		if ep.Group == nil || ep.Group.Engine != "llama-ring" || ep.Name == res.EndpointName || sameModel(ep.Model, modelPath) || (alias != "" && ep.Model == alias) {
 			continue
 		}
 		if ep.Node != res.MasterNode && !(isThisMachine(ep.Node) && isThisMachine(res.MasterNode)) {

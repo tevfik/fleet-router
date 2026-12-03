@@ -273,7 +273,11 @@ func endpointTable(eps []server.EpStatus) string {
 		if e.Group != nil {
 			extra += " ring+" + fmt.Sprint(len(e.Group.Workers))
 		}
-		fmt.Fprintf(&b, "%-34s %-10s %-28s %-6s %-5s %-6s %s\n", trunc(e.Name, 34), trunc(e.Node, 10), trunc(filepath.Base(e.Model), 28), state, kcount(e.Ctx), slotText(e.Slots), strings.TrimSpace(extra))
+		ctx := e.Ctx
+		if e.GroupLive != nil && e.GroupLive.Ctx > 0 {
+			ctx = e.GroupLive.Ctx
+		}
+		fmt.Fprintf(&b, "%-34s %-10s %-28s %-6s %-5s %-6s %s\n", trunc(e.Name, 34), trunc(e.Node, 10), trunc(filepath.Base(e.Model), 28), state, kcount(ctx), slotText(e.Slots), strings.TrimSpace(extra))
 	}
 	return b.String()
 }
